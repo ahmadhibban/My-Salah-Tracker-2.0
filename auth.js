@@ -2,8 +2,8 @@ const AuthCSS = `<style>
 .a-bg{background:linear-gradient(135deg,#FFF,#E8E8E8)} .a-bg-dark{background:linear-gradient(145deg,#F9F9F9,#E3E3E3)}
 
 /* 1. Modal Centering & Native Keyboard Handling Fix */
-.a-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.65);backdrop-filter:blur(8px);display:flex;justify-content:center;align-items:center;z-index:99999;padding:15px;box-sizing:border-box;}
-.a-card{position:relative;border-radius:22px;padding:26px;width:100%;max-width:320px;box-shadow:0 20px 45px rgba(0,0,0,0.35),inset 0 2px 5px #FFF;text-align:center;border:1.5px solid rgba(255,255,255,0.8);max-height:95vh;overflow-y:auto;margin:auto;}
+.a-overlay{position:fixed;inset:0;overflow-y:auto;background:rgba(0,0,0,0.65);backdrop-filter:blur(8px);display:flex;justify-content:center;align-items:center;z-index:99999;padding:15px;box-sizing:border-box;}
+.a-card{position:relative;border-radius:22px;padding:26px;width:100%;max-width:320px;box-shadow:0 20px 45px rgba(0,0,0,0.35),inset 0 2px 5px #FFF;text-align:center;border:1.5px solid rgba(255,255,255,0.8);max-height:95%;overflow-y:auto;margin:auto;box-sizing:border-box;}
 
 .a-btn,.a-close,.a-copy-btn{display:flex;justify-content:center;align-items:center;cursor:pointer;border:none;transition:0.1s}
 .a-close{position:absolute;top:12px;right:12px;width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,#FFF,#DFDBD2);box-shadow:inset 2px 2px 3px #FFF,inset -1px -1px 2px rgba(0,0,0,0.05),1px 1px 0 #BCB4A4,2px 2px 0 #BCB4A4,3px 4px 6px rgba(0,0,0,0.12)}
