@@ -100,18 +100,20 @@ const GlobalCSS = `
 </style>
 `;
 
-document.getElementById('header-container').innerHTML = GlobalCSS + `
+function el(id) { return document.getElementById(id) || {}; }
+
+el('header-container').innerHTML = GlobalCSS + `
 <div class="header-top">
-    <div class="english-date-3d" @click="openCalendar()" x-text="formattedDate"></div>
+    <div class="english-date-3d" role="button" tabindex="0" aria-label="Open calendar" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="openCalendar()" x-text="formattedDate"></div>
     <div class="streak-badge" x-text="streak"></div>
-    <div class="login-box-3d" @click="openAuthModal()">
-        <svg x-show="!isLoggedIn" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6C7A80" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="engraved-icon-head"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-        <svg x-show="isLoggedIn" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#159C4C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="engraved-icon-head"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle><circle cx="19" cy="19" r="5" fill="#159C4C"></circle><polyline points="17 19 18.5 20.5 21 17.5" stroke="#FFF" stroke-width="2.5"></polyline></svg>
+    <div class="login-box-3d" role="button" tabindex="0" aria-label="Google Sheet sync settings" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="openAuthModal()">
+        <svg x-show="!isSyncEnabled" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6C7A80" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="engraved-icon-head"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+        <svg x-show="isSyncEnabled" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#159C4C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="engraved-icon-head"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle><circle cx="19" cy="19" r="5" fill="#159C4C"></circle><polyline points="17 19 18.5 20.5 21 17.5" stroke="#FFF" stroke-width="2.5"></polyline></svg>
     </div>
 </div>
 `;
 
-document.getElementById('water-card-container').innerHTML = `
+el('water-card-container').innerHTML = `
 <div class="ultra-tasbih-card">
     <div class="tasbih-info">
         <div class="t-arabic" x-text="tItm.ar"></div>
@@ -119,23 +121,23 @@ document.getElementById('water-card-container').innerHTML = `
         <div class="t-pronounce" x-text="tItm.pr"></div>
         <div class="t-meaning" x-text="tItm.mn"></div>
         <div class="t-btn-group">
-            <div class="t-icon-btn" style="color:#2ecc71" @click="tRes()" title="Reset"><svg viewBox="0 0 24 24"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg></div>
-            <div class="t-icon-btn" style="color:#ff6b6b" @click="tDec()" title="Minus"><svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line></svg></div>
-            <div class="t-icon-btn" style="color:#ff9f43" @click="tSpk()" title="Audio"><svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg></div>
-            <div class="t-icon-btn" style="color:#a4c6db" @click="tNext()" title="Next"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+            <div class="t-icon-btn" style="color:#2ecc71" role="button" tabindex="0" aria-label="Reset tasbih" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="tRes()" title="Reset"><svg viewBox="0 0 24 24"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg></div>
+            <div class="t-icon-btn" style="color:#ff6b6b" role="button" tabindex="0" aria-label="Decrease tasbih" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="tDec()" title="Minus"><svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line></svg></div>
+            <div class="t-icon-btn" style="color:#ff9f43" role="button" tabindex="0" aria-label="Play tasbih audio" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="tSpk()" title="Audio"><svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg></div>
+            <div class="t-icon-btn" style="color:#a4c6db" role="button" tabindex="0" aria-label="Next tasbih" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="tNext()" title="Next"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
         </div>
     </div>
     <div class="t-ring-wrapper">
-        <div class="t-ring-container" @click="tInc()">
+        <div class="t-ring-container" role="button" tabindex="0" aria-label="Count tasbih" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="tInc()">
             <svg class="t-svg-ring"><circle cx="57.5" cy="57.5" r="50" class="t-bg-circle"/><circle cx="57.5" cy="57.5" r="50" class="t-pr-circle" :style="\`stroke-dashoffset:\${tOff}\`"/></svg>
             <div class="t-marble" :style="tDot"></div>
             <div class="t-count-display"><span class="v-num" x-text="tCur.c"></span></div>
         </div>
-        <div class="t-limit-btn" @click="openTasbihModal()" x-text="'/ ' + tLimit"></div>
+        <div class="t-limit-btn" role="button" tabindex="0" aria-label="Set tasbih target" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="openTasbihModal()" x-text="'/ ' + tLimit"></div>
     </div>
 </div>
 
-<div x-show="isTasbihModalOpen" class="modal-overlay" style="display: none;" x-transition>
+<div x-show="isTasbihModalOpen" class="modal-overlay" style="display: none;" x-transition @click.self="isTasbihModalOpen=false">
     <div style="background: linear-gradient(145deg, #F9F9F9, #E3E3E3); border-radius: 22px; padding: 26px; width: 85%; max-width: 320px; box-shadow: 0 20px 45px rgba(0,0,0,0.35), inset 0 2px 5px rgba(255,255,255,1); text-align: center; border: 1.5px solid rgba(255,255,255,0.8);">
         <h3 style="color: #2D3748; margin-top:0; margin-bottom: 22px; font-size:19px; font-weight:900;">Set Target</h3>
         <div style="margin-bottom: 24px;">
@@ -148,18 +150,18 @@ document.getElementById('water-card-container').innerHTML = `
     </div>
 </div>
 
-<div x-show="isMarkModalOpen" class="modal-overlay" style="display: none;" x-transition>
+<div x-show="isMarkModalOpen" class="modal-overlay" style="display: none;" x-transition @click.self="isMarkModalOpen=false">
     <div style="background: linear-gradient(145deg, #F9F9F9, #E3E3E3); border-radius: 22px; padding: 26px; width: 85%; max-width: 320px; box-shadow: 0 20px 45px rgba(0,0,0,0.35), inset 0 2px 5px rgba(255,255,255,1); text-align: center; border: 1.5px solid rgba(255,255,255,0.8);">
         <h3 style="color: #2D3748; margin-top:0; margin-bottom: 22px; font-size:19px; font-weight:900;" x-text="markModalType === 'mark' ? 'Mark Prayers' : 'Unmark Prayers'"></h3>
         <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px;">
-            <button class="modal-btn" @click="executeMark(markModalType, markModalType === 'mark' ? 'farz' : 'sunnah')" style="width: 100%; height: 48px; border-radius: 14px; border: none; background: linear-gradient(135deg, #4A89DF 0%, #1A4B96 100%); color: white; font-weight: 800; font-size: 14px; cursor: pointer; box-shadow: inset 2px 2px 4px rgba(255,255,255,0.4), inset -2px -2px 4px rgba(0,0,0,0.2), 0 5px 10px rgba(0,0,0,0.25); border-top: 1px solid rgba(255,255,255,0.4); font-family: 'Plus Jakarta Sans', sans-serif; text-transform: uppercase;" x-text="markModalType === 'mark' ? 'Mark Farz Only' : 'Unmark Farz Only'"></button>
+            <button class="modal-btn" @click="executeMark(markModalType, 'farz')" style="width: 100%; height: 48px; border-radius: 14px; border: none; background: linear-gradient(135deg, #4A89DF 0%, #1A4B96 100%); color: white; font-weight: 800; font-size: 14px; cursor: pointer; box-shadow: inset 2px 2px 4px rgba(255,255,255,0.4), inset -2px -2px 4px rgba(0,0,0,0.2), 0 5px 10px rgba(0,0,0,0.25); border-top: 1px solid rgba(255,255,255,0.4); font-family: 'Plus Jakarta Sans', sans-serif; text-transform: uppercase;" x-text="markModalType === 'mark' ? 'Mark Farz Only' : 'Unmark Farz Only'"></button>
             <button class="modal-btn" @click="executeMark(markModalType, 'all')" style="width: 100%; height: 48px; border-radius: 14px; border: none; background: linear-gradient(135deg, #4A89DF 0%, #1A4B96 100%); color: white; font-weight: 800; font-size: 14px; cursor: pointer; box-shadow: inset 2px 2px 4px rgba(255,255,255,0.4), inset -2px -2px 4px rgba(0,0,0,0.2), 0 5px 10px rgba(0,0,0,0.25); border-top: 1px solid rgba(255,255,255,0.4); font-family: 'Plus Jakarta Sans', sans-serif; text-transform: uppercase;" x-text="markModalType === 'mark' ? 'Mark Farz + Sunnah (All)' : 'Unmark Farz + Sunnah (All)'"></button>
         </div>
         <button class="modal-btn" @click="isMarkModalOpen = false" style="width: 100%; height: 48px; border-radius: 14px; border: none; background: linear-gradient(135deg, #FFFFFF 0%, #D4D1C7 100%); color: #5C6568; font-weight: 800; font-size: 15px; cursor: pointer; box-shadow: inset 2px 3px 4px #FFF, 2px 3px 6px rgba(0,0,0,0.15); border-top: 1px solid #FFF; font-family: 'Plus Jakarta Sans', sans-serif;">Cancel</button>
     </div>
 </div>
 
-<div x-show="isStatsModalOpen" class="modal-overlay" style="display: none;" x-transition>
+<div x-show="isStatsModalOpen" class="modal-overlay" style="display: none;" x-transition @click.self="isStatsModalOpen=false">
     <div style="background: linear-gradient(145deg, #F9F9F9, #E3E3E3); border-radius: 26px; padding: 24px; width: 90%; max-width: 360px; box-shadow: 0 25px 50px rgba(0,0,0,0.4), inset 0 2px 5px rgba(255,255,255,0.8); text-align: center; border: 1.5px solid rgba(255,255,255,0.8);">
         <h3 style="color: #364455; margin-top:0; margin-bottom: 20px; font-size:20px; font-weight:900; display:flex; align-items:center; justify-content:center; gap:8px;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="#364455"><rect x="4" y="13" width="4" height="9" rx="1.5"/><rect x="10" y="8" width="4" height="14" rx="1.5"/><rect x="16" y="3" width="4" height="19" rx="1.5"/></svg>Weekly Progress
@@ -170,9 +172,9 @@ document.getElementById('water-card-container').innerHTML = `
             <div class="option-3d" style="flex: 1; flex-direction: column; justify-content: center; padding: 12px 4px; margin-bottom: 0;"><div style="font-size: 9px; color: #8A9499; font-weight: 800; text-transform: uppercase; margin-bottom: 6px;">Sunnah</div><div style="font-size: 18px; font-weight: 900; color: #A13824; font-family: 'Outfit', sans-serif;" x-text="weeklyStats.sunnahPct"></div></div>
         </div>
         <div style="background: linear-gradient(135deg, #EAECEF, #F4F6F8); border-radius: 20px; padding: 20px 14px; box-shadow: inset 4px 5px 10px rgba(0,0,0,0.1), inset -4px -4px 10px rgba(255,255,255,0.9), 0px 4px 10px rgba(0,0,0,0.05); display: flex; justify-content: space-between; margin-bottom: 22px; border: 1px solid rgba(255,255,255,0.6);">
-            <template x-for="(day, idx) in weeklyStats.grid">
+            <template x-for="(day, idx) in weeklyStats.grid" :key="idx">
                 <div style="display: flex; flex-direction: column; gap: 6px; align-items: center;">
-                    <template x-for="(pill, pIdx) in day.pills"><div class="stat-pill" :class="pill ? 'full p-c' + pIdx : 'empty'"></div></template>
+                    <template x-for="(pill, pIdx) in day.pills" :key="pIdx"><div class="stat-pill" :class="pill ? 'full p-c' + pIdx : 'empty'"></div></template>
                     <div class="stats-day-lbl" :class="day.isToday ? 'active' : ''" x-text="['S','M','T','W','T','F','S'][day.date.getDay()]"></div>
                 </div>
             </template>
@@ -182,28 +184,28 @@ document.getElementById('water-card-container').innerHTML = `
 </div>
 `;
 
-document.getElementById('days-row-container').innerHTML = `
+el('days-row-container').innerHTML = `
 <div class="days-row">
-    <div class="day-wrapper"><div class="day-btn" style="width: 20px; font-size:12px;" @click="navigateWeek(-1)">&lt;</div></div>
-    <template x-for="day in weekDays"><div class="day-wrapper"><div class="day-btn" :class="day.isSelected ? 'active' : ''" x-text="day.label" @click="selectCalendarDate(day.date)"></div></div></template>
-    <div class="day-wrapper"><div class="day-btn" style="width: 20px; font-size:12px;" @click="navigateWeek(1)">&gt;</div></div>
+    <div class="day-wrapper"><div class="day-btn" style="width: 20px; font-size:12px;" role="button" tabindex="0" aria-label="Previous week" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="navigateWeek(-1)">&lt;</div></div>
+    <template x-for="day in weekDays" :key="day.date.toDateString()"><div class="day-wrapper"><div class="day-btn" :class="day.isSelected ? 'active' : ''" x-text="day.label" role="button" tabindex="0" aria-label="Select day" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="selectCalendarDate(day.date)"></div></div></template>
+    <div class="day-wrapper"><div class="day-btn" style="width: 20px; font-size:12px;" role="button" tabindex="0" aria-label="Next week" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="navigateWeek(1)">&gt;</div></div>
 </div>
 `;
 
-document.getElementById('actions-row-container').innerHTML = `
+el('actions-row-container').innerHTML = `
 <div class="actions-row">
-    <div class="action-btn" @click="handleMarkBtn()">
+    <div class="action-btn" role="button" tabindex="0" aria-label="Mark or unmark prayers" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="handleMarkBtn()">
         <template x-if="markStats.fCount === 0 && markStats.sCount === 0"><div style="display:contents"><svg class="engraved-icon" viewBox="0 0 24 24" fill="none" stroke="#444E51" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6-8.5" /><polyline points="22 4 12 14 8 10" /></svg><span>Mark All</span></div></template>
         <template x-if="markStats.fCount > 0 || markStats.sCount > 0"><div style="display:contents"><svg class="engraved-icon" viewBox="0 0 24 24" fill="none" stroke="#444E51" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg><span>Unmark All</span></div></template>
     </div>
-    <div class="action-btn" @click="getDateKey(selectedDate) === getDateKey(today) ? isStatsModalOpen = true : selectCalendarDate(new Date(today))">
+    <div class="action-btn" role="button" tabindex="0" aria-label="Statistics or go to today" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="getDateKey(selectedDate) === getDateKey(today) ? isStatsModalOpen = true : selectCalendarDate(new Date(today))">
         <template x-if="getDateKey(selectedDate) === getDateKey(today)"><div style="display:contents"><svg class="engraved-icon" viewBox="0 0 24 24" fill="none" stroke="#444E51" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg><span>Statistics</span></div></template>
         <template x-if="getDateKey(selectedDate) !== getDateKey(today)"><div style="display:contents"><svg class="engraved-icon" viewBox="0 0 24 24" fill="none" stroke="#444E51" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="9" x2="21" y2="9" /><circle cx="15" cy="15" r="3" /><polyline points="15 13.8 15 15 16 15" /></svg><span>Today</span></div></template>
     </div>
 </div>
 `;
 
-document.getElementById('prayer-cards-container').innerHTML = `
+el('prayer-cards-container').innerHTML = `
 <template x-for="prayer in prayersList" :key="prayer.id">
     <div class="prayer-card" :class="prayer.id">
         <div class="card-inner">
@@ -211,9 +213,9 @@ document.getElementById('prayer-cards-container').innerHTML = `
             <span class="prayer-name" x-text="prayer.name"></span>
         </div>
         <div class="card-inner" style="gap:10px;">
-            <div class="jamaat-btn" :class="isJamaat(prayer.id) ? 'jamaat-active' : ''" @click="toggleJamaat(prayer.id)" x-text="isJamaat(prayer.id) ? 'Jamaat' : 'Alone'"></div>
-            <div class="small-btn" :class="getSubBtnStatus(prayer.id, prayer.type).isAllDone ? 'completed-btn' : ''" @click="openModal(prayer.type, prayer.name)" x-text="getSubBtnStatus(prayer.id, prayer.type).text"></div>
-            <div style="cursor:pointer; margin-left: 2px;" @click="toggleCore(prayer.id)">
+            <div class="jamaat-btn" :class="isJamaat(prayer.id) ? 'jamaat-active' : ''" role="button" tabindex="0" :aria-label="prayer.name + ' jamaat toggle'" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="toggleJamaat(prayer.id)" x-text="isJamaat(prayer.id) ? 'Jamaat' : 'Alone'"></div>
+            <div class="small-btn" :class="getSubBtnStatus(prayer.id, prayer.type).isAllDone ? 'completed-btn' : ''" role="button" tabindex="0" :aria-label="prayer.name + ' sunnah and extras'" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="openModal(prayer.type, prayer.name)" x-text="getSubBtnStatus(prayer.id, prayer.type).text"></div>
+            <div style="cursor:pointer; margin-left: 2px;" role="button" tabindex="0" :aria-label="prayer.name + ' done toggle'" @keydown.enter.prevent="$event.currentTarget.click()" @keydown.space.prevent="$event.currentTarget.click()" @click="toggleCore(prayer.id)">
                 <div x-show="isCoreCompleted(prayer.id)" class="hole" style="display:none;"><div class="checked-lava"></div></div>
                 <div x-show="!isCoreCompleted(prayer.id)" class="radio-ring"></div>
             </div>

@@ -6,7 +6,11 @@ build/
 *.idsig
 
 # Keystores & logs
+*.keystore
 *.log
+
+# Built APKs (distribute via GitHub Releases, not git)
+apk/*.apk
 
 # Text notes
 [Aa].[Tt][Xx][Tt]

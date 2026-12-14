@@ -3,7 +3,7 @@ set -e
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 
-ANDROID_JAR="/data/data/com.termux/files/home/android-sdk-jar/android.jar"
+ANDROID_JAR="${ANDROID_JAR:-/data/data/com.termux/files/home/android-sdk-jar/android.jar}"
 if [ ! -f "$ANDROID_JAR" ]; then
     echo "ERROR: android.jar not found at $ANDROID_JAR"
     exit 1
@@ -11,6 +11,9 @@ fi
 
 rm -rf bin gen
 mkdir -p bin gen apk
+
+echo "==> Syncing web files into assets/ (offline fallback must match root)..."
+cp index.html auth.js prayer-core.js ui-components.js sw.js manifest.json alpine.min.js icon.png assets/
 
 echo "==> 1. Generating R.java (aapt)..."
 aapt package -f -m -J gen/ -M AndroidManifest.xml -S res/ -I "$ANDROID_JAR"

@@ -1,3 +1,257 @@
+/*
+ * Google Sheet sync via a tiny Apps Script web app (no developer server,
+ * no OAuth client setup, no passwords).
+ *
+ * The developer deploys google-sheet-apps-script.js once in their own
+ * Google Sheet and pastes the resulting Web app URL (/exec) below.
+ * Each user then just taps "Enable Sheet Sync" in the app — optionally
+ * typing the same name on every device so they share one record.
+ * Data lives only on the device (localStorage) + that Google Sheet.
+ */
+const SHEET_WEBAPP_URL = (typeof window !== 'undefined' && window.SHEET_WEBAPP_URL) || 'https://script.google.com/macros/s/AKfycbzPSiFBG91xRQshCBwocP7fpJGEZFX7PTBKKBb0vGHBL1MOdlbeUt4YUY-U3AC8Z30q/exec';
+const SHEET_ENABLED_KEY = 'sheet_sync_enabled';
+const SHEET_NAME_KEY = 'sheet_sync_name';
+const SHEET_DEVICE_KEY = 'sheet_device_key';
+const SHEET_META_KEY = 'sheet_sync_meta_v1';
+
+let sheetSyncEnabledFlag = false;
+let sheetDeviceKey = '';
+let sheetSyncPromise = null;
+let sheetSyncQueued = false;
+let sheetPushTimer = null;
+let sheetComponent = null;
+let sheetDaySnapshot = {};
+let sheetTasbihSnapshot = '';
+
+function sheetStorageGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+function sheetStorageSet(key, val) { try { localStorage.setItem(key, val); } catch (e) {} }
+function sheetStorageRemove(key) { try { localStorage.removeItem(key); } catch (e) {} }
+
+function sheetSafeParse(raw, fallback) {
+    try { const v = raw ? JSON.parse(raw) : fallback; return v == null ? fallback : v; }
+    catch (e) { return fallback; }
+}
+
+function slugifySyncName(name) {
+    return String(name || '').toLowerCase().trim()
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+}
+
+function generateSheetDeviceKey() {
+    let rand = '';
+    try {
+        const bytes = new Uint8Array(6);
+        (window.crypto || {}).getRandomValues && window.crypto.getRandomValues(bytes);
+        rand = Array.from(bytes).map(b => b.toString(36).padStart(2, '0')).join('');
+    } catch (e) {}
+    if (!rand) rand = Math.random().toString(36).slice(2, 10);
+    return 'dev-' + rand;
+}
+
+function resolveSheetDeviceKey(name) {
+    const slug = slugifySyncName(name);
+    if (slug) return 'user-' + slug;
+    const existing = sheetStorageGet(SHEET_DEVICE_KEY);
+    if (existing) return existing;
+    const fresh = generateSheetDeviceKey();
+    sheetStorageSet(SHEET_DEVICE_KEY, fresh);
+    return fresh;
+}
+
+function loadSheetMeta() {
+    const p = sheetSafeParse(sheetStorageGet(SHEET_META_KEY), {});
+    return {
+        dayTs: (p && p.dayTs && typeof p.dayTs === 'object' && !Array.isArray(p.dayTs)) ? p.dayTs : {},
+        tasbihTs: (p && Number.isFinite(+p.tasbihTs)) ? +p.tasbihTs : 0,
+        lastSyncAt: (p && typeof p.lastSyncAt === 'string') ? p.lastSyncAt : ''
+    };
+}
+let sheetSyncMeta = loadSheetMeta();
+function saveSheetMeta() { sheetStorageSet(SHEET_META_KEY, JSON.stringify(sheetSyncMeta)); }
+
+function snapshotSheetState(db, tasbih) {
+    sheetDaySnapshot = {};
+    Object.keys(db || {}).forEach(k => { sheetDaySnapshot[k] = JSON.stringify(db[k]); });
+    sheetTasbihSnapshot = JSON.stringify(tasbih || []);
+}
+function baselineSheetSnapshots() {
+    const app = window.appRef;
+    if (app) snapshotSheetState(app.db || {}, app.tasbihState || []);
+}
+
+function scheduleSheetPush() {
+    if (!sheetSyncEnabledFlag) return;
+    clearTimeout(sheetPushTimer);
+    sheetPushTimer = setTimeout(() => { runSheetSync().catch(() => {}); }, 900);
+}
+
+function updateSheetDayTimestamps(dayKeyHint) {
+    const app = window.appRef;
+    if (!app) return;
+    const now = Date.now();
+    const changed = new Set();
+    if (dayKeyHint) changed.add(dayKeyHint);
+    Object.keys(app.db || {}).forEach(k => {
+        const s = JSON.stringify(app.db[k]);
+        if (sheetDaySnapshot[k] !== s) { changed.add(k); sheetDaySnapshot[k] = s; }
+    });
+    Object.keys(sheetDaySnapshot).forEach(k => { if (!(k in (app.db || {}))) delete sheetDaySnapshot[k]; });
+    if (!changed.size) return;
+    changed.forEach(k => { sheetSyncMeta.dayTs[k] = now; });
+    saveSheetMeta();
+    scheduleSheetPush();
+}
+
+function updateSheetTasbihTimestamp() {
+    const app = window.appRef;
+    if (!app) return;
+    const s = JSON.stringify(app.tasbihState || []);
+    if (s === sheetTasbihSnapshot) return;
+    sheetTasbihSnapshot = s;
+    sheetSyncMeta.tasbihTs = Date.now();
+    saveSheetMeta();
+    scheduleSheetPush();
+}
+
+async function fetchSheetJson(url) {
+    if (!SHEET_WEBAPP_URL) throw new Error('NOT_CONFIGURED');
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('Sheet sync failed (HTTP ' + res.status + ')');
+    const text = await res.text();
+    const parsed = sheetSafeParse(text, null);
+    if (!parsed || parsed.ok === false) {
+        throw new Error((parsed && parsed.error) ? ('Sheet: ' + parsed.error) : 'Sheet script response invalid — check the deployment.');
+    }
+    return parsed;
+}
+
+function mergeSyncPayloads(localDb, localTasbih, localDayTs, localTasbihTs, cloud) {
+    const cloudDb = (cloud && cloud.data) || {};
+    const result = {};
+    const resultTs = {};
+    const keys = new Set([...Object.keys(localDb || {}), ...Object.keys(cloudDb)]);
+    keys.forEach(k => {
+        const inLocal = Object.prototype.hasOwnProperty.call(localDb || {}, k);
+        const inCloud = Object.prototype.hasOwnProperty.call(cloudDb, k);
+        const lt = +(localDayTs && localDayTs[k]) || 0;
+        const ct = +(cloud && cloud.dayTs && cloud.dayTs[k]) || 0;
+        resultTs[k] = Math.max(lt, ct);
+        if (inLocal && (!inCloud || lt >= ct)) result[k] = localDb[k];
+        else result[k] = cloudDb[k];
+    });
+    const localTTs = +localTasbihTs || 0;
+    const cloudTTs = +((cloud && cloud.tasbihTs) || 0);
+    return {
+        data: result,
+        dayTs: resultTs,
+        tasbih: localTTs >= cloudTTs ? localTasbih : cloud.tasbih,
+        tasbihTs: Math.max(localTTs, cloudTTs)
+    };
+}
+
+async function pullSheetData() {
+    const url = SHEET_WEBAPP_URL + '?action=data&key=' + encodeURIComponent(sheetDeviceKey) + '&_=' + Date.now();
+    const raw = await fetchSheetJson(url);
+    const data = {};
+    const dayTs = {};
+    (Array.isArray(raw.prayers) ? raw.prayers : []).forEach(r => {
+        if (r && r.date && r.day && typeof r.day === 'object') {
+            data[r.date] = r.day;
+            dayTs[r.date] = +r.updatedAt || 0;
+        }
+    });
+    const tasbihObj = (raw.tasbih && typeof raw.tasbih === 'object') ? raw.tasbih : {};
+    return {
+        data, dayTs,
+        tasbih: Array.isArray(tasbihObj.state) ? tasbihObj.state : [],
+        tasbihTs: +tasbihObj.updatedAt || 0
+    };
+}
+
+async function saveDayToSheet(date, day, updatedAt) {
+    const url = SHEET_WEBAPP_URL + '?action=saveDay'
+        + '&key=' + encodeURIComponent(sheetDeviceKey)
+        + '&date=' + encodeURIComponent(date)
+        + '&updatedAt=' + updatedAt
+        + '&day=' + encodeURIComponent(JSON.stringify(day));
+    await fetchSheetJson(url);
+}
+
+async function saveTasbihToSheet(tasbih, updatedAt) {
+    const url = SHEET_WEBAPP_URL + '?action=saveTasbih'
+        + '&key=' + encodeURIComponent(sheetDeviceKey)
+        + '&updatedAt=' + updatedAt
+        + '&state=' + encodeURIComponent(JSON.stringify(tasbih || []));
+    await fetchSheetJson(url);
+}
+
+function adoptMergedSheetState(merged) {
+    const app = window.appRef;
+    if (!app) return;
+    const normalizeDay = (typeof window.normalizeDayData === 'function') ? window.normalizeDayData : ((v) => v);
+    const cleanDb = {};
+    Object.keys(merged.data || {}).forEach(k => { cleanDb[k] = normalizeDay(merged.data[k]); });
+    let cleanTasbih = Array.isArray(merged.tasbih) ? merged.tasbih : [];
+    if (typeof window.normalizeTasbihState === 'function' && Array.isArray(app.defaultDuas)) {
+        cleanTasbih = window.normalizeTasbihState(cleanTasbih, app.defaultDuas.length);
+    }
+    app.db = cleanDb;
+    app.tasbihState = cleanTasbih;
+    try { localStorage.setItem('prayer_db', JSON.stringify(cleanDb)); } catch (e) {}
+    try { localStorage.setItem('tasbih_data', JSON.stringify(cleanTasbih)); } catch (e) {}
+    sheetSyncMeta.dayTs = merged.dayTs || {};
+    sheetSyncMeta.tasbihTs = merged.tasbihTs || 0;
+    saveSheetMeta();
+    snapshotSheetState(cleanDb, cleanTasbih);
+}
+
+async function syncSheetNowInternal() {
+    const app = window.appRef;
+    if (!app || !sheetSyncEnabledFlag || !sheetDeviceKey) return;
+    const cloud = await pullSheetData();
+    const merged = mergeSyncPayloads(app.db || {}, app.tasbihState || [], sheetSyncMeta.dayTs, sheetSyncMeta.tasbihTs, cloud);
+    adoptMergedSheetState(merged);
+    const changedDays = Object.keys(merged.data).filter(k =>
+        !cloud.data[k] || JSON.stringify(merged.data[k]) !== JSON.stringify(cloud.data[k]));
+    for (const k of changedDays) {
+        await saveDayToSheet(k, merged.data[k], merged.dayTs[k] || Date.now());
+    }
+    if (JSON.stringify(merged.tasbih) !== JSON.stringify(cloud.tasbih)) {
+        await saveTasbihToSheet(merged.tasbih, merged.tasbihTs || Date.now());
+    }
+    sheetSyncMeta.lastSyncAt = new Date().toISOString();
+    saveSheetMeta();
+    if (sheetComponent) {
+        sheetComponent.isSyncEnabled = true;
+        sheetComponent.syncError = '';
+        sheetComponent.lastSyncTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+}
+
+function runSheetSync() {
+    if (!sheetSyncEnabledFlag || !SHEET_WEBAPP_URL) return Promise.resolve();
+    if (sheetSyncPromise) { sheetSyncQueued = true; return sheetSyncPromise; }
+    sheetSyncPromise = (async () => {
+        if (sheetComponent) sheetComponent.isSyncing = true;
+        try {
+            do {
+                sheetSyncQueued = false;
+                await syncSheetNowInternal();
+            } while (sheetSyncQueued);
+        } catch (e) {
+            if (sheetComponent) {
+                sheetComponent.syncError = (e && e.message === 'NOT_CONFIGURED')
+                    ? 'Google Sheet is not configured yet (see README).'
+                    : 'Sheet sync failed — your data is still saved on this device and will retry.';
+            }
+        } finally {
+            sheetSyncPromise = null;
+            if (sheetComponent) sheetComponent.isSyncing = false;
+        }
+    })();
+    return sheetSyncPromise;
+}
+
 const AuthCSS = `<style>
 .a-bg{background:linear-gradient(135deg,#FFF,#E8E8E8)} .a-bg-dark{background:linear-gradient(145deg,#F9F9F9,#E3E3E3)}
 
@@ -25,122 +279,105 @@ const AuthCSS = `<style>
 </style>`;
 
 const AuthHTML = `
-<div x-show="isAuthModalOpen" class="a-overlay" style="display:none;" x-transition.opacity x-cloak>
+<div x-show="isAuthModalOpen" class="a-overlay" style="display:none;" x-transition.opacity x-cloak @click.self="isAuthModalOpen=false">
   <div class="a-card a-bg-dark" @click.stop>
-    
-    <button type="button" class="a-close" @click="isAuthModalOpen=false" x-show="!isLogoutConfirmOpen">
+    <button type="button" class="a-close" @click="isAuthModalOpen=false" x-show="!isSyncOffConfirmOpen">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6C7A80" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="filter:drop-shadow(1px 1px 0px #FFF)"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
     </button>
-    
-    <div x-show="!isLoggedIn">
-      <div class="a-circle a-c-def"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#6C7A80" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
-      <h3 class="a-title" x-text="authMode==='signup'?'Create Account':'Welcome Back'"></h3>
-      
-      <input type="email" id="authEmailInput" class="a-input a-bg" :style="genPass?'opacity:0.8;pointer-events:none;':''" placeholder="Email Address" x-model="authEmail" :readonly="genPass!==''">
-      <input x-show="authMode==='login'" id="authPassInput" type="password" class="a-input a-bg" placeholder="Password" x-model="authPass">
-      
-      <div x-show="authMode==='signup' && genPass" style="position:relative; margin-bottom:16px;">
-        <input type="text" class="a-input a-bg" style="padding-right:48px;font-family:monospace;color:#1A4B96;letter-spacing:1px;margin-bottom:0;" :value="genPass" readonly>
-        <button type="button" @click="copyPass()" class="a-copy-btn" style="position:absolute;right:5px;top:5px;width:40px;height:40px;border-radius:10px;background:linear-gradient(135deg,#FFF,#DFDBD2);box-shadow:inset 1px 1px 2px #FFF,inset -1px -1px 2px rgba(0,0,0,0.05),1px 1px 2px rgba(0,0,0,0.12);">
-          <svg x-show="!isCopied" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3B75C6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          <svg x-show="isCopied" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#159C4C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-        </button>
+
+    <div x-show="!isSyncOffConfirmOpen">
+      <div class="a-circle" :class="isSyncEnabled?'a-c-log':'a-c-def'">
+        <svg x-show="!isSyncEnabled" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#6C7A80" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path></svg>
+        <svg x-show="isSyncEnabled" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg>
       </div>
-      
-      <button type="button" class="a-btn a-btn-pri" x-show="authMode==='signup' && !genPass" @click.prevent="genAcc()" x-text="isLoading?'Checking...':'Generate Password'"></button>
-      <button type="button" class="a-btn" :class="forceConf?'a-c-dan':'a-btn-pri'" x-show="authMode==='signup' && genPass" @click.prevent="compSignup()" x-text="forceConf?'Confirm Without Copying?':'Login & Continue'"></button>
-      <button type="button" class="a-btn a-btn-pri" x-show="authMode==='login'" @click.prevent="login()" x-text="isLoading?'Logging in...':'Login'"></button>
-      
-      <div class="a-link" @click="authMode=(authMode==='signup')?'login':'signup'" x-show="!genPass">
-        <span x-show="authMode==='signup'">Already have an account? Login</span><span x-show="authMode==='login'">Don't have an account? Create one</span>
-      </div>
-    </div>
-    
-    <div x-show="isLoggedIn && !isLogoutConfirmOpen">
-      <div class="a-circle a-c-log"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
-      <h3 class="a-title" style="margin-bottom:5px;">Profile</h3>
-      <p style="font-size:14px;font-weight:900;color:#4A5568;margin-bottom:22px;text-shadow:1px 1px 0 #FFF;letter-spacing:0.5px;" x-text="regEmail"></p>
-      
+      <h3 class="a-title" x-text="isSyncEnabled?'Google Sheet Sync':'Connect Google Sheet'"></h3>
+      <p class="a-note">Your data is saved in a Google Sheet via Apps Script. Use the same name on all your devices so they share one record.</p>
+      <input x-show="!isSyncEnabled" class="a-input a-bg" x-model="syncName" placeholder="Your name / sync ID — same on all devices (optional)">
+
       <div class="a-sync a-bg">
         <div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:6px;">
-          <div style="width:8px;height:8px;border-radius:50%;" :style="navigator.onLine?'background:#159C4C;box-shadow:0 0 5px #159C4C;':'background:#e74c3c;box-shadow:0 0 5px #e74c3c;'"></div>
-          <span style="font-size:13px;font-weight:900;color:#4A5568;text-shadow:1px 1px 0 #FFF;" x-text="navigator.onLine?'Cloud Syncing Active':'Offline Mode'"></span>
+          <span :style="isOnline?'background:#159C4C;box-shadow:0 0 5px #159C4C;':'background:#e74c3c;box-shadow:0 0 5px #e74c3c;'" style="width:8px;height:8px;border-radius:50%;display:inline-block;"></span>
+          <span style="font-size:13px;font-weight:900;color:#4A5568;text-shadow:1px 1px 0 #FFF;" x-text="isSyncing?'Syncing...':(!isOnline?'Offline Mode':(isSyncEnabled?'Sheet Sync Active':'Sheet Sync Off'))"></span>
         </div>
+        <p style="font-size:11px;font-weight:700;color:#8A9499;margin:0 0 4px 0;text-shadow:1px 1px 0 #FFF;" x-show="syncKeyDisplay" x-text="'ID: ' + syncKeyDisplay"></p>
         <p style="font-size:11px;font-weight:700;color:#8A9499;margin:0;text-shadow:1px 1px 0 #FFF;">Last Synced: <span x-text="lastSyncTime"></span></p>
+        <p class="a-err" x-show="syncError" x-text="syncError"></p>
       </div>
-      
-      <button type="button" class="a-btn a-c-dan" style="margin-bottom:0;" @click="isLogoutConfirmOpen=true;">Logout</button>
+
+      <button type="button" class="a-btn a-btn-pri" x-show="!isSyncEnabled" @click.prevent="enableSheetSync()" x-text="isSyncing?'Connecting...':'Enable Sheet Sync'"></button>
+      <button type="button" class="a-btn a-btn-sec" x-show="isSyncEnabled" @click.prevent="syncSheetNow()" x-text="isSyncing?'Syncing...':'Sync Now'"></button>
+      <button type="button" class="a-btn a-c-dan" style="margin-bottom:0;" x-show="isSyncEnabled" @click="isSyncOffConfirmOpen=true;">Turn Off Sync</button>
     </div>
-    
-    <div x-show="isLoggedIn && isLogoutConfirmOpen">
-      <div class="a-circle a-c-dan" style="width:50px;height:50px;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
-      <h3 class="a-title" style="margin-bottom:8px;font-size:20px;">Logout?</h3>
-      <p style="color:#6C7A80;font-size:13px;font-weight:700;margin:0 0 24px;line-height:1.4;">Your local data will be cleared. Restore anytime by logging in.</p>
+
+    <div x-show="isSyncOffConfirmOpen">
+      <div class="a-circle a-c-dan"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.83 2.11h16.7A2 2 0 0 0 22.18 18L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></div>
+      <h3 class="a-title" style="margin-bottom:8px;font-size:20px;">Turn Off Sync?</h3>
+      <p style="color:#6C7A80;font-size:13px;font-weight:700;margin:0 0 24px;line-height:1.4;">This stops syncing on this device only. Data on this device and in the Sheet stay untouched.</p>
       <div style="display:flex;gap:10px;">
-        <button type="button" class="a-btn a-btn-sec" style="margin:0;" @click="isLogoutConfirmOpen=false;">Cancel</button>
-        <button type="button" class="a-btn a-c-dan" style="margin:0;" @click="logoutAccount()">Yes, Logout</button>
+        <button type="button" class="a-btn a-btn-sec" style="margin-bottom:0;" @click="isSyncOffConfirmOpen=false;">Cancel</button>
+        <button type="button" class="a-btn a-c-dan" style="margin-bottom:0;" @click="disableSheetSync()">Yes, Turn Off</button>
       </div>
     </div>
-    
   </div>
 </div>`;
-document.addEventListener("DOMContentLoaded",()=>document.body.insertAdjacentHTML('beforeend',AuthCSS+AuthHTML));
-const FB="https://mysalahtracker-49a76-default-rtdb.firebaseio.com/users/";
-window.getAuthLogic=()=>({
-  isAuthModalOpen:!1, isLogoutConfirmOpen:!1, isLoggedIn:localStorage.getItem('isLoggedIn')==='true',
-  regEmail:localStorage.getItem('regEmail')||'', regPass:localStorage.getItem('regPass')||'',
-  authEmail:'', authPass:'', authMode:'signup', genPass:'', isCopied:!1, forceConf:!1, isLoading:!1,
-  lastSyncTime:localStorage.getItem('lastSyncTime')||'Never', syncInterval:null, 
-  get sMail(){return this.authEmail.trim().toLowerCase().replace(/\./g,"_dot_").replace(/@/g,"_at_")}, 
-  get rsMail(){return this.regEmail.trim().toLowerCase().replace(/\./g,"_dot_").replace(/@/g,"_at_")},
-  initAuth(){if(this.isLoggedIn)this.fetchCloudData();window.addEventListener('online',()=>{if(this.isLoggedIn)this.forceCloudSync()})},
-  openAuthModal(){
-      this.isAuthModalOpen=!0;
-      this.isLogoutConfirmOpen=!1;
-      this.authMode=this.regPass?'login':'signup';
-      this.authEmail=this.regEmail;
-      this.authPass=this.genPass='';
-      this.isCopied=this.forceConf=this.isLoading=!1;
-  },
-  async genAcc(){
-      let emailNode = document.getElementById('authEmailInput');
-      if (emailNode && emailNode.value) this.authEmail = emailNode.value;
-      if(!this.authEmail.includes('@'))return alert('Valid email required.');
-      this.isLoading=!0;
-      try{let r=await fetch(FB+this.sMail+"/auth.json"),d=await r.json();if(d&&d.password){alert('Account exists! Please Login.');this.authMode='login';}else{let p='',c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$*';for(let i=0;i<12;i++){if(i>0&&i%4===0)p+='-';p+=c.charAt(Math.floor(Math.random()*c.length))}this.genPass=p}}catch(e){alert('Network error!')}this.isLoading=!1},
-  copyPass(){let t=this.genPass,s=()=>{this.isCopied=!0;this.forceConf=!1;setTimeout(()=>this.isCopied=!1,2000)},ta=document.createElement("textarea");ta.value=t;ta.style.position="fixed";document.body.appendChild(ta);ta.select();try{document.execCommand('copy');s()}catch(e){if(navigator.clipboard)navigator.clipboard.writeText(t).then(s)}document.body.removeChild(ta)},
-  async compSignup(){if(!this.isCopied&&!this.forceConf){this.forceConf=!0;setTimeout(()=>this.forceConf=!1,3000);return}try{await fetch(FB+this.sMail+"/auth.json",{method:'PUT',body:JSON.stringify({password:this.genPass})});this.regEmail=this.authEmail.trim().toLowerCase();this.regPass=this.genPass;localStorage.setItem('regEmail',this.regEmail);localStorage.setItem('regPass',this.regPass);this.isLoggedIn=!0;localStorage.setItem('isLoggedIn','true');this.isAuthModalOpen=!1;this.forceCloudSync()}catch(e){alert('Firebase connection failed.')}},
-  async login(){
-      let emailNode = document.getElementById('authEmailInput');
-      let passNode = document.getElementById('authPassInput');
-      if (emailNode && emailNode.value) this.authEmail = emailNode.value;
-      if (passNode && passNode.value) this.authPass = passNode.value;
+if (typeof document !== 'undefined') {
+    document.addEventListener("DOMContentLoaded", () => document.body.insertAdjacentHTML('beforeend', AuthCSS + AuthHTML));
+}
+window.sheetSyncUtils = { mergeSyncPayloads, slugifySyncName };
 
-      this.authEmail = this.authEmail.trim().toLowerCase();
-      if(!this.authEmail.includes('@'))return alert('Valid email required.');
-      this.isLoading=!0;
-      try{
-          let r=await fetch(FB+this.sMail+"/auth.json");
-          if (!r.ok) throw new Error("Connection failed");
-          let d=await r.json();
-          if(d && d.password===this.authPass.trim()){
-              this.regEmail=this.authEmail;
-              this.regPass=this.authPass.trim();
-              localStorage.setItem('regEmail',this.regEmail);
-              localStorage.setItem('regPass',this.regPass);
-              this.isLoggedIn=!0;
-              localStorage.setItem('isLoggedIn','true');
-              this.isAuthModalOpen=!1;
-              await this.fetchCloudData();
-          } else {
-              alert('Invalid Credentials!');
-          }
-      }catch(e){
-          alert('Login failed: ' + e.message);
-      }
-      this.isLoading=!1;
-  },
-  logoutAccount(){this.isLoggedIn=!1;localStorage.setItem('isLoggedIn','false');localStorage.removeItem('regEmail');localStorage.removeItem('regPass');if(window.appRef)window.appRef.db={};localStorage.removeItem('prayer_db');location.reload()},
-  async fetchCloudData(){if(!navigator.onLine)return;try{let r=await fetch(FB+this.rsMail+"/db.json"),d=await r.json();if(d){if(window.appRef)window.appRef.db={...d};localStorage.setItem('prayer_db',JSON.stringify(d));this.lastSyncTime=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});localStorage.setItem('lastSyncTime',this.lastSyncTime)}}catch(e){}},
-  async forceCloudSync(){if(!navigator.onLine||!this.isLoggedIn)return;try{await fetch(FB+this.rsMail+"/db.json",{method:'PUT',body:JSON.stringify(window.appRef?window.appRef.db:JSON.parse(localStorage.getItem('prayer_db')))});this.lastSyncTime=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});localStorage.setItem('lastSyncTime',this.lastSyncTime)}catch(e){}}
+window.getAuthLogic = () => ({
+    isAuthModalOpen: false,
+    isSyncOffConfirmOpen: false,
+    isSyncEnabled: false,
+    isSyncing: false,
+    syncName: sheetStorageGet(SHEET_NAME_KEY) || '',
+    syncKeyDisplay: '',
+    lastSyncTime: sheetSyncMeta.lastSyncAt ? new Date(sheetSyncMeta.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Never',
+    syncError: '',
+    isOnline: (typeof navigator !== 'undefined' && navigator.onLine !== undefined) ? navigator.onLine : true,
+
+    initAuth() {
+        sheetComponent = this;
+        baselineSheetSnapshots();
+        sheetDeviceKey = sheetStorageGet(SHEET_DEVICE_KEY) || '';
+        this.syncKeyDisplay = sheetDeviceKey;
+        window.addEventListener('online', () => { this.isOnline = true; if (sheetSyncEnabledFlag) this.syncSheetNow(); });
+        window.addEventListener('offline', () => { this.isOnline = false; });
+        sheetSyncEnabledFlag = sheetStorageGet(SHEET_ENABLED_KEY) === '1' && !!SHEET_WEBAPP_URL && !!sheetDeviceKey;
+        if (sheetSyncEnabledFlag) {
+            this.isSyncEnabled = true;
+            this.syncSheetNow();
+        }
+    },
+    openAuthModal() {
+        this.isAuthModalOpen = true;
+        this.isSyncOffConfirmOpen = false;
+        this.syncError = '';
+    },
+    enableSheetSync() {
+        this.syncError = '';
+        if (!SHEET_WEBAPP_URL) {
+            this.syncError = 'Google Sheet is not configured yet. Deploy the Apps Script and paste its URL in auth.js (see README).';
+            return;
+        }
+        const name = (this.syncName || '').trim();
+        sheetStorageSet(SHEET_NAME_KEY, name);
+        sheetDeviceKey = resolveSheetDeviceKey(name);
+        if (slugifySyncName(name)) sheetStorageSet(SHEET_DEVICE_KEY, sheetDeviceKey);
+        this.syncKeyDisplay = sheetDeviceKey;
+        sheetSyncEnabledFlag = true;
+        sheetStorageSet(SHEET_ENABLED_KEY, '1');
+        this.isSyncEnabled = true;
+        this.syncSheetNow();
+    },
+    syncSheetNow() { return runSheetSync(); },
+    sheetTouchDays(dayKey) { updateSheetDayTimestamps(dayKey); },
+    sheetTouchTasbih() { updateSheetTasbihTimestamp(); },
+    disableSheetSync() {
+        sheetSyncEnabledFlag = false;
+        sheetStorageRemove(SHEET_ENABLED_KEY);
+        this.isSyncEnabled = false;
+        this.isSyncOffConfirmOpen = false;
+        this.isAuthModalOpen = false;
+    }
 });
